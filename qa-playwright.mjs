@@ -109,11 +109,10 @@ try {
     }
   });
 
-  // 1. Opening Threshold Prelude -> Click to Enter Animation -> Aerial Dawn
+  // 1. Opening Threshold Prelude (loads core tour first) -> Click to Enter Animation -> Aerial Dawn
   await page.goto(`${baseUrl}/`, { waitUntil: 'load' });
-  await page.waitForTimeout(700);
-
   const enterBtn = page.getByRole('button', { name: /Enter Hospital/i });
+  await enterBtn.waitFor({ state: 'visible', timeout: 20000 });
   report.preludeAcceptance = {
     preludeVisible: await enterBtn.isVisible(),
     headerCount: await page.locator('header').count(),
@@ -280,24 +279,52 @@ try {
     }
   }
 
-  // Mobile 390x844 opening scroll cue, Hold 4 & Final Hold screenshot check
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${baseUrl}/`, { waitUntil: 'load' });
-  await page.waitForTimeout(450);
-  await page.getByRole('button', { name: /Enter Hospital/i }).click();
-  await page.waitForTimeout(2200);
-  await page.screenshot({ path: path.join(shotsDir, 'mobile-390-opening-scroll.png') });
-  const mMax = await page.evaluate(
+  await context.close();
+
+  // Mobile 390x844 (hasTouch: true, isMobile: true) binary pack preload + zero-crash scroll check
+  const mobileCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+  });
+  const mPage = await mobileCtx.newPage();
+  const mobileFilmRequests = [];
+  const mobileConsoleErrors = [];
+  const mobilePageErrors = [];
+  mPage.on('console', (msg) => {
+    if (msg.type() === 'error') mobileConsoleErrors.push(msg.text());
+  });
+  mPage.on('pageerror', (err) => mobilePageErrors.push(err.message));
+  mPage.on('request', (req) => {
+    const u = req.url();
+    if (u.includes('/media/film')) mobileFilmRequests.push(u);
+  });
+
+  await mPage.goto(`${baseUrl}/`, { waitUntil: 'load' });
+  const mEnterBtn = mPage.getByRole('button', { name: /Enter Hospital/i });
+  await mEnterBtn.waitFor({ state: 'visible', timeout: 20000 });
+  await mEnterBtn.click();
+  await mPage.waitForTimeout(2200);
+  await mPage.screenshot({ path: path.join(shotsDir, 'mobile-390-opening-scroll.png') });
+
+  const mMax = await mPage.evaluate(
     () => document.documentElement.scrollHeight - window.innerHeight
   );
-  await page.evaluate((y) => window.scrollTo(0, y), Math.round(mMax * 0.551));
-  await page.waitForTimeout(1050);
-  await page.screenshot({ path: path.join(shotsDir, 'mobile-390-specialties.png') });
-  await page.evaluate((y) => window.scrollTo(0, y), mMax);
-  await page.waitForTimeout(1050);
-  await page.screenshot({ path: path.join(shotsDir, 'mobile-390-final-hold.png') });
+  await mPage.evaluate((y) => window.scrollTo(0, y), Math.round(mMax * 0.551));
+  await mPage.waitForTimeout(750);
+  await mPage.screenshot({ path: path.join(shotsDir, 'mobile-390-specialties.png') });
+  await mPage.evaluate((y) => window.scrollTo(0, y), mMax);
+  await mPage.waitForTimeout(750);
+  await mPage.screenshot({ path: path.join(shotsDir, 'mobile-390-final-hold.png') });
 
-  await context.close();
+  report.mobilePackAcceptance = {
+    totalMediaRequests: mobileFilmRequests.length,
+    allPackRequestsBin: mobileFilmRequests.every((u) => u.includes('/media/film-mobile/') && u.endsWith('.bin')),
+    mobileConsoleErrors,
+    mobilePageErrors,
+  };
+  await mobileCtx.close();
 
   // 5. Continuous mousewheel walkthrough video capturing Click-to-Enter + buttery Lenis scroll across all Freezes
   const vidContext = await browser.newContext({
@@ -306,8 +333,9 @@ try {
   });
   const vidPage = await vidContext.newPage();
   await vidPage.goto(`${baseUrl}/`, { waitUntil: 'load' });
-  await vidPage.waitForTimeout(900);
-  await vidPage.getByRole('button', { name: /Enter Hospital/i }).click();
+  const vidEnterBtn = vidPage.getByRole('button', { name: /Enter Hospital/i });
+  await vidEnterBtn.waitFor({ state: 'visible', timeout: 20000 });
+  await vidEnterBtn.click();
   await vidPage.waitForTimeout(2200);
 
   for (let step = 0; step < 52; step++) {

@@ -20,11 +20,13 @@ import { KineticButton, KineticLink } from '@/components/KineticButton';
 import { HOSPITAL_INFO, SERVICES } from '@/data/hospital';
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
+ScrollTrigger.config({ ignoreMobileResize: true });
 
 interface ClipSegment {
   id: string;
   basePath: string;
   count: number;
+  mobileCount: number;
   moveStart: number;
   moveEnd: number;
   holdEnd: number;
@@ -35,6 +37,7 @@ const CLIPS: ClipSegment[] = [
     id: '01-aerial-horizon',
     basePath: '/media/film/01-aerial-horizon',
     count: 48,
+    mobileCount: 25,
     moveStart: 0.0,
     moveEnd: 0.024,
     holdEnd: 0.036,
@@ -43,6 +46,7 @@ const CLIPS: ClipSegment[] = [
     id: '02-roadside-approach',
     basePath: '/media/film/02-roadside-approach',
     count: 96,
+    mobileCount: 33,
     moveStart: 0.036,
     moveEnd: 0.1,
     holdEnd: 0.152, // Freeze 1
@@ -51,6 +55,7 @@ const CLIPS: ClipSegment[] = [
     id: '03-campus-orbit',
     basePath: '/media/film/03-campus-orbit',
     count: 144,
+    mobileCount: 49,
     moveStart: 0.152,
     moveEnd: 0.232,
     holdEnd: 0.282, // Freeze 2
@@ -59,6 +64,7 @@ const CLIPS: ClipSegment[] = [
     id: '05-gatehouse-welcome',
     basePath: '/media/film/05-gatehouse-welcome',
     count: 48,
+    mobileCount: 25,
     moveStart: 0.282,
     moveEnd: 0.324,
     holdEnd: 0.324,
@@ -67,6 +73,7 @@ const CLIPS: ClipSegment[] = [
     id: '04-gate-pillar-reveal',
     basePath: '/media/film/04-gate-pillar-reveal',
     count: 128,
+    mobileCount: 44,
     moveStart: 0.324,
     moveEnd: 0.404,
     holdEnd: 0.456, // Freeze 3
@@ -75,6 +82,7 @@ const CLIPS: ClipSegment[] = [
     id: '06-courtyard-axis',
     basePath: '/media/film/06-courtyard-axis',
     count: 96,
+    mobileCount: 33,
     moveStart: 0.456,
     moveEnd: 0.522,
     holdEnd: 0.58, // Freeze 4
@@ -83,6 +91,7 @@ const CLIPS: ClipSegment[] = [
     id: '07-portico-ascent',
     basePath: '/media/film/07-portico-ascent',
     count: 96,
+    mobileCount: 33,
     moveStart: 0.58,
     moveEnd: 0.642,
     holdEnd: 0.694, // Freeze 5
@@ -91,6 +100,7 @@ const CLIPS: ClipSegment[] = [
     id: '08-glass-door-entry',
     basePath: '/media/film/08-glass-door-entry',
     count: 96,
+    mobileCount: 33,
     moveStart: 0.694,
     moveEnd: 0.78,
     holdEnd: 0.78,
@@ -99,6 +109,7 @@ const CLIPS: ClipSegment[] = [
     id: '09-reception-emblem',
     basePath: '/media/film/09-reception-emblem',
     count: 84,
+    mobileCount: 29,
     moveStart: 0.78,
     moveEnd: 0.836,
     holdEnd: 0.886, // Freeze 6
@@ -107,6 +118,7 @@ const CLIPS: ClipSegment[] = [
     id: '10-oak-corridor',
     basePath: '/media/film/10-oak-corridor',
     count: 104,
+    mobileCount: 36,
     moveStart: 0.886,
     moveEnd: 0.936,
     holdEnd: 0.936,
@@ -115,6 +127,7 @@ const CLIPS: ClipSegment[] = [
     id: '11-atrium-sanctuary',
     basePath: '/media/film/11-atrium-sanctuary',
     count: 144,
+    mobileCount: 49,
     moveStart: 0.936,
     moveEnd: 0.968,
     holdEnd: 1.0, // Permanent Freeze 7
@@ -140,6 +153,22 @@ const HOLD_SPECS: HoldSpec[] = [
   { id: 'hold-7', label: 'Care Desk', jumpPct: 0.992, moveEnd: 0.968, holdEnd: 1.0, permanent: true },
 ];
 
+interface BitmapCacheEntry {
+  clipIdx: number;
+  clipId: string;
+  idx: number;
+  globalIdx: number;
+  bmp: ImageBitmap;
+}
+
+function detectCompactProfile(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.innerWidth < 768 ||
+    (window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 1024)
+  );
+}
+
 function clamp01(v: number) {
   return Math.max(0, Math.min(1, v));
 }
@@ -153,20 +182,25 @@ function easeInOutSine(t: number) {
   return -(Math.cos(Math.PI * t) - 1) / 2;
 }
 
+function clipFrameCount(seg: ClipSegment, compact: boolean) {
+  return compact ? seg.mobileCount : seg.count;
+}
+
 function frameFloatForClip(
   seg: ClipSegment,
   clipIndex: number,
   progress: number,
-  videoSyncFrame: number
+  videoSyncNorm: number,
+  compact: boolean
 ) {
+  const count = clipFrameCount(seg, compact);
   if (clipIndex === 0) {
-    // Match exact opening aerial frame so transitioning from <video> to <canvas> never jumps backwards
-    return Math.min(seg.count - 1, Math.max(0, videoSyncFrame));
+    return Math.min(count - 1, Math.max(0, videoSyncNorm * (count - 1)));
   }
   if (progress <= seg.moveStart) return 0;
-  if (progress >= seg.moveEnd) return seg.count - 1;
+  if (progress >= seg.moveEnd) return count - 1;
   const t = clamp01((progress - seg.moveStart) / (seg.moveEnd - seg.moveStart));
-  return easeInOutSine(t) * (seg.count - 1);
+  return easeInOutSine(t) * (count - 1);
 }
 
 function computeHoldOverlay(p: number, spec: HoldSpec) {
@@ -193,10 +227,6 @@ function computeHoldOverlay(p: number, spec: HoldSpec) {
   return { alpha: 1, y: 0 };
 }
 
-function isPinnedAnchor(clipIdx: number, idx: number, count: number) {
-  return idx === 0 || idx === Math.floor(count / 2) || idx === count - 1 || clipIdx <= 1;
-}
-
 function drawCoverBitmap(
   ctx: CanvasRenderingContext2D,
   bmp: ImageBitmap,
@@ -211,9 +241,9 @@ function drawCoverBitmap(
   const dy = (h - dh) / 2;
   ctx.drawImage(bmp, dx, dy, dw, dh);
 
-  // Only paint corner crest when Gemini watermark region [1132..1188] intersects visible crop (hides cleanly on 390px & 1024x768)
-  const visibleSrcRight = (w - dx) / scale;
-  if (sealBmp && visibleSrcRight > 1130) {
+  // Only paint corner crest when source right edge [1132..1188] ratio enters visible frame
+  const visibleRightRatio = (w - dx) / dw;
+  if (sealBmp && visibleRightRatio > 1130 / 1280) {
     const bw = dw * (198 / 1280);
     const bh = dh * (86 / 720);
     const sx = Math.min(w - bw - 8, dx + dw * 0.8711 - bw / 2);
@@ -239,13 +269,21 @@ export function CinemaExperience() {
   const holdCardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const lenisRef = useRef<Lenis | null>(null);
 
+  const isMobileRef = useRef(false);
   const blobsRef = useRef<Record<string, (Blob | null)[]>>(
     Object.fromEntries(CLIPS.map((c) => [c.id, new Array(c.count).fill(null)]))
   );
   const bitmapsRef = useRef<Record<string, (ImageBitmap | null)[]>>(
     Object.fromEntries(CLIPS.map((c) => [c.id, new Array(c.count).fill(null)]))
   );
+  // Global bounded GPU ImageBitmap LRU cache — prevents WebKit Jetsam RAM crashes on iOS/Android
+  const liveBitmapsRef = useRef<Map<string, BitmapCacheEntry>>(new Map());
   const decodingKeysRef = useRef<Set<string>>(new Set());
+  const clipOffsetsRef = useRef<number[]>([]);
+  const activeClipIdxRef = useRef(0);
+  const activeFrameIdxRef = useRef(0);
+  const lastScheduledCenterRef = useRef('');
+  const lastRenderedBmpRef = useRef<ImageBitmap | null>(null);
 
   const targetProgressRef = useRef(0);
   const renderProgressRef = useRef(0);
@@ -254,14 +292,67 @@ export function CinemaExperience() {
   const prevActiveBeatRef = useRef(-1);
   const enteringRef = useRef(false);
   const canvasDprSizeRef = useRef({ w: 0, h: 0 });
-  const lastRenderedBmpRef = useRef<ImageBitmap | null>(null);
-  const activeClipIdxRef = useRef(0);
-  const lastEvictClipRef = useRef(0);
-  const vidSyncFrameRef = useRef(47);
+  const vidSyncNormRef = useRef(1);
+  const videoReleasedRef = useRef(false);
 
+  const [preloadPct, setPreloadPct] = useState(0);
+  const [tourReady, setTourReady] = useState(false);
+  const [slowFallback, setSlowFallback] = useState(false);
   const [hasEntered, setHasEntered] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const getGlobalIdx = useCallback((clipIdx: number, idx: number) => {
+    const base = clipOffsetsRef.current[clipIdx] ?? 0;
+    return base + idx;
+  }, []);
+
+  const getActiveGlobalIdx = useCallback(() => {
+    return getGlobalIdx(activeClipIdxRef.current, activeFrameIdxRef.current);
+  }, [getGlobalIdx]);
+
+  const evictFarthestIfNeeded = useCallback(() => {
+    const maxBitmaps = isMobileRef.current ? 12 : 44;
+    const live = liveBitmapsRef.current;
+    const centerG = getActiveGlobalIdx();
+
+    while (live.size >= maxBitmaps) {
+      let worstKey: string | null = null;
+      let worstDist = -1;
+      for (const [k, entry] of live.entries()) {
+        const d = Math.abs(entry.globalIdx - centerG);
+        if (d > worstDist) {
+          worstDist = d;
+          worstKey = k;
+        }
+      }
+      if (!worstKey) break;
+      const victim = live.get(worstKey)!;
+      if (victim.bmp === lastRenderedBmpRef.current && live.size > 1) {
+        // Pick second-farthest so the currently painted fallback stays intact
+        let altKey: string | null = null;
+        let altDist = -1;
+        for (const [k, entry] of live.entries()) {
+          if (k === worstKey) continue;
+          const d = Math.abs(entry.globalIdx - centerG);
+          if (d > altDist) {
+            altDist = d;
+            altKey = k;
+          }
+        }
+        if (altKey) {
+          const alt = live.get(altKey)!;
+          alt.bmp.close();
+          bitmapsRef.current[alt.clipId][alt.idx] = null;
+          live.delete(altKey);
+          continue;
+        }
+      }
+      victim.bmp.close();
+      bitmapsRef.current[victim.clipId][victim.idx] = null;
+      live.delete(worstKey);
+    }
+  }, [getActiveGlobalIdx]);
 
   const getNearestBitmap = useCallback((clipId: string, idx: number, count: number) => {
     const arr = bitmapsRef.current[clipId];
@@ -270,62 +361,100 @@ export function CinemaExperience() {
     if (arr[clamped]) return arr[clamped];
 
     for (let offset = 1; offset < count; offset++) {
-      if (arr[clamped - offset]) return arr[clamped - offset];
-      if (arr[clamped + offset]) return arr[clamped + offset];
+      if (clamped - offset >= 0 && arr[clamped - offset]) return arr[clamped - offset];
+      if (clamped + offset < count && arr[clamped + offset]) return arr[clamped + offset];
     }
     return null;
   }, []);
 
-  const decodeBlobSlot = useCallback(async (clipIdx: number, idx: number) => {
-    const clip = CLIPS[clipIdx];
-    if (!clip) return;
-    const key = `${clip.id}:${idx}`;
-    if (bitmapsRef.current[clip.id][idx] || decodingKeysRef.current.has(key)) return;
-    const blob = blobsRef.current[clip.id][idx];
-    if (!blob) return;
+  const decodeSingleSlot = useCallback(
+    async (clipIdx: number, idx: number): Promise<boolean> => {
+      const seg = CLIPS[clipIdx];
+      if (!seg) return false;
+      const key = `${seg.id}:${idx}`;
+      if (bitmapsRef.current[seg.id][idx] || decodingKeysRef.current.has(key)) return false;
+      const blob = blobsRef.current[seg.id][idx];
+      if (!blob) return false;
 
-    decodingKeysRef.current.add(key);
-    try {
-      const bmp = await createImageBitmap(blob);
-      bitmapsRef.current[clip.id][idx] = bmp;
-      if (Math.abs(clipIdx - activeClipIdxRef.current) <= 1) {
-        dirtyRef.current = true;
+      decodingKeysRef.current.add(key);
+      try {
+        evictFarthestIfNeeded();
+        const bmp = await createImageBitmap(blob);
+        bitmapsRef.current[seg.id][idx] = bmp;
+        liveBitmapsRef.current.set(key, {
+          clipIdx,
+          clipId: seg.id,
+          idx,
+          globalIdx: getGlobalIdx(clipIdx, idx),
+          bmp,
+        });
+        if (Math.abs(clipIdx - activeClipIdxRef.current) <= 1) {
+          dirtyRef.current = true;
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        decodingKeysRef.current.delete(key);
       }
-    } catch {
-    } finally {
-      decodingKeysRef.current.delete(key);
-    }
-  }, []);
+    },
+    [evictFarthestIfNeeded, getGlobalIdx]
+  );
 
-  // Sliding VRAM window manager: tighter bounds on compact mobile screens to prevent memory spikes
-  const syncBitmapWindow = useCallback(
-    (centerClipIdx: number) => {
-      if (Math.abs(centerClipIdx - lastEvictClipRef.current) < 1) return;
-      lastEvictClipRef.current = centerClipIdx;
-      const evictDist = window.innerWidth < 768 ? 1 : 2;
+  // Concurrency-capped sliding window decode scheduler — never floods mobile WebKit decoders
+  const scheduleWindowDecode = useCallback(
+    (clipIdx: number, frameIdx: number) => {
+      const marker = `${clipIdx}:${frameIdx}`;
+      if (lastScheduledCenterRef.current === marker) return;
+      lastScheduledCenterRef.current = marker;
+
+      const compact = isMobileRef.current;
+      const behind = compact ? 3 : 8;
+      const ahead = compact ? 6 : 16;
+      const maxConcurrent = compact ? 2 : 4;
+
+      // Collect global coordinates around current playhead
+      const candidates: Array<{ clipIdx: number; idx: number; dist: number }> = [];
+      let totalFrames = 0;
+      const offsets: number[] = [];
+      for (let c = 0; c < CLIPS.length; c++) {
+        offsets.push(totalFrames);
+        totalFrames += clipFrameCount(CLIPS[c], compact);
+      }
+      const centerG = (offsets[clipIdx] ?? 0) + frameIdx;
+      const startG = Math.max(0, centerG - behind);
+      const endG = Math.min(totalFrames - 1, centerG + ahead);
 
       for (let c = 0; c < CLIPS.length; c++) {
         const seg = CLIPS[c];
-        const dist = Math.abs(c - centerClipIdx);
-        if (dist > evictDist) {
-          const arr = bitmapsRef.current[seg.id];
-          for (let i = 0; i < seg.count; i++) {
-            const bmp = arr[i];
-            if (bmp && !isPinnedAnchor(c, i, seg.count)) {
-              bmp.close();
-              arr[i] = null;
-            }
-          }
-        } else if (dist <= 1) {
-          for (let i = 0; i < seg.count; i++) {
-            if (!bitmapsRef.current[seg.id][i] && blobsRef.current[seg.id][i]) {
-              void decodeBlobSlot(c, i);
-            }
+        const segStart = offsets[c];
+        const count = clipFrameCount(seg, compact);
+        const segEnd = segStart + count - 1;
+        if (segEnd < startG || segStart > endG) continue;
+
+        const lo = Math.max(0, startG - segStart);
+        const hi = Math.min(count - 1, endG - segStart);
+        for (let i = lo; i <= hi; i++) {
+          const k = `${seg.id}:${i}`;
+          if (!bitmapsRef.current[seg.id][i] && blobsRef.current[seg.id][i] && !decodingKeysRef.current.has(k)) {
+            const g = segStart + i;
+            candidates.push({ clipIdx: c, idx: i, dist: Math.abs(g - centerG) });
           }
         }
       }
+
+      candidates.sort((a, b) => a.dist - b.dist);
+      const slotsFree = Math.max(0, maxConcurrent - decodingKeysRef.current.size);
+      const toLaunch = candidates.slice(0, slotsFree);
+      for (const item of toLaunch) {
+        void decodeSingleSlot(item.clipIdx, item.idx).then(() => {
+          // Continue filling window near current head cleanly
+          lastScheduledCenterRef.current = '';
+          scheduleWindowDecode(activeClipIdxRef.current, activeFrameIdxRef.current);
+        });
+      }
     },
-    [decodeBlobSlot]
+    [decodeSingleSlot]
   );
 
   const drawSubframe = useCallback(
@@ -337,11 +466,14 @@ export function CinemaExperience() {
       ch: number,
       alpha = 1
     ) => {
-      const idx0 = Math.max(0, Math.min(seg.count - 1, Math.floor(floatIdx)));
-      const idx1 = Math.max(0, Math.min(seg.count - 1, Math.ceil(floatIdx)));
+      const compact = isMobileRef.current;
+      const count = clipFrameCount(seg, compact);
+      const idx0 = Math.max(0, Math.min(count - 1, Math.floor(floatIdx)));
+      const idx1 = Math.max(0, Math.min(count - 1, Math.ceil(floatIdx)));
       const frac = floatIdx - idx0;
 
-      const bmp0 = getNearestBitmap(seg.id, idx0, seg.count);
+      const primaryIdx = compact ? Math.round(floatIdx) : idx0;
+      const bmp0 = getNearestBitmap(seg.id, primaryIdx, count);
       if (!bmp0) return false;
 
       if (alpha >= 0.99) {
@@ -351,8 +483,9 @@ export function CinemaExperience() {
       ctx.globalAlpha = alpha;
       drawCoverBitmap(ctx, bmp0, cw, ch, sealBmpRef.current);
 
-      if (idx1 !== idx0 && frac > 0.08 && frac < 0.92) {
-        const bmp1 = getNearestBitmap(seg.id, idx1, seg.count);
+      // Single crisp frame per draw on mobile avoids 2x fragment fill overdraw; desktop blends fine steps
+      if (!compact && idx1 !== idx0 && frac > 0.08 && frac < 0.92) {
+        const bmp1 = getNearestBitmap(seg.id, idx1, count);
         if (bmp1 && bmp1 !== bmp0) {
           ctx.globalAlpha = alpha * frac;
           drawCoverBitmap(ctx, bmp1, cw, ch, sealBmpRef.current);
@@ -364,108 +497,259 @@ export function CinemaExperience() {
     [getNearestBitmap]
   );
 
-  // Bounded-concurrency fetch -> Blob + createImageBitmap pipeline (halved mobile stride saves phone RAM & cellular data)
+  // Adaptive loader: mobile fetches 11 compact 540p .bin packs (11.9 MB) BEFORE entering; desktop preloads Core Wave then streams rest
   useEffect(() => {
     let cancelled = false;
+    const compact = detectCompactProfile();
+    isMobileRef.current = compact;
+
+    const offsets: number[] = [];
+    let acc = 0;
+    for (const seg of CLIPS) {
+      offsets.push(acc);
+      acc += clipFrameCount(seg, compact);
+      blobsRef.current[seg.id] = new Array(clipFrameCount(seg, compact)).fill(null);
+      bitmapsRef.current[seg.id] = new Array(clipFrameCount(seg, compact)).fill(null);
+    }
+    clipOffsetsRef.current = offsets;
+
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     const syncRm = () => setReducedMotion(mq.matches);
     syncRm();
     mq.addEventListener('change', syncRm);
 
-    fetch('/images/brand/keerthi-seal.png')
+    // Attach device-appropriate opening video source cleanly on mount
+    const vid = openingVideoRef.current;
+    if (vid) {
+      const targetSrc = compact
+        ? '/media/videos/aerial-opening-mobile.mp4'
+        : '/media/videos/aerial-opening.mp4';
+      if (vid.getAttribute('src') !== targetSrc) {
+        vid.src = targetSrc;
+        vid.load();
+      }
+    }
+
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) setSlowFallback(true);
+    }, 6500);
+
+    const sealPromise = fetch('/images/brand/keerthi-seal.png')
       .then((r) => r.blob())
       .then((b) => createImageBitmap(b))
       .then((bmp) => {
         if (!cancelled) {
           sealBmpRef.current = bmp;
           dirtyRef.current = true;
+        } else {
+          bmp.close();
         }
       })
       .catch(() => {});
 
-    const compactPhone = window.innerWidth < 768;
-    const frameStride = compactPhone ? 2 : 1;
+    const loadAllMedia = async () => {
+      if (compact) {
+        // Mobile path: ONLY 11 HTTP requests (11.93 MB total) -> 0 network churn during scroll
+        let completedPacks = 0;
+        const packQueue = CLIPS.map((seg, clipIdx) => ({ seg, clipIdx }));
 
-    type QueueItem = { clipIdx: number; clipId: string; idx: number; url: string };
-    const queue: QueueItem[] = [];
-    const queuedSet = new Set<string>();
-    const enqueue = (clipIdx: number, clip: ClipSegment, idx: number) => {
-      const clampedIdx = Math.max(0, Math.min(clip.count - 1, idx));
-      const key = `${clip.id}:${clampedIdx}`;
-      if (queuedSet.has(key)) return;
-      queuedSet.add(key);
-      queue.push({
-        clipIdx,
-        clipId: clip.id,
-        idx: clampedIdx,
-        url: `${clip.basePath}/frame-${String(clampedIdx + 1).padStart(3, '0')}.webp`,
-      });
-    };
+        const fetchPack = async (clipIdx: number, seg: ClipSegment) => {
+          if (cancelled) return;
+          try {
+            const res = await fetch(`/media/film-mobile/${seg.id}.bin`);
+            if (!res.ok || cancelled) return;
+            const packBlob = await res.blob();
+            if (cancelled) return;
 
-    // Wave 0 (~33 frames): anchors for ALL 11 clips FIRST
-    CLIPS.forEach((c, ci) => {
-      enqueue(ci, c, 0);
-      enqueue(ci, c, Math.floor(c.count / 2));
-      enqueue(ci, c, c.count - 1);
-    });
-    // Wave 1: step-8 frames across all clips
-    CLIPS.forEach((c, ci) => {
-      for (let i = 0; i < c.count; i += 8) enqueue(ci, c, i);
-    });
-    // Wave 2: full density on desktop, smart stride-2 on phones
-    CLIPS.forEach((c, ci) => {
-      const step = ci <= 1 ? 1 : frameStride;
-      for (let i = 0; i < c.count; i += step) enqueue(ci, c, i);
-    });
+            const countBuf = await packBlob.slice(0, 4).arrayBuffer();
+            const count = new DataView(countBuf).getUint32(0, true);
+            const headerBytes = 4 + count * 4;
+            const lengthsBuf = await packBlob.slice(4, headerBytes).arrayBuffer();
+            const lengthsView = new DataView(lengthsBuf);
 
-    const loadItem = async (item: QueueItem) => {
-      if (cancelled || blobsRef.current[item.clipId][item.idx]) return;
-      try {
-        const res = await fetch(item.url);
-        if (!res.ok || cancelled) return;
-        const blob = await res.blob();
-        if (cancelled) return;
-        blobsRef.current[item.clipId][item.idx] = blob;
+            const targetArr = blobsRef.current[seg.id];
+            let cursor = headerBytes;
+            for (let i = 0; i < count && i < targetArr.length; i++) {
+              const len = lengthsView.getUint32(i * 4, true);
+              targetArr[i] = packBlob.slice(cursor, cursor + len, 'image/webp');
+              cursor += len;
+            }
 
-        const seg = CLIPS[item.clipIdx];
-        const nearActive = Math.abs(item.clipIdx - activeClipIdxRef.current) <= 1;
-        if (nearActive || isPinnedAnchor(item.clipIdx, item.idx, seg.count)) {
-          await decodeBlobSlot(item.clipIdx, item.idx);
-        }
-      } catch {}
-    };
-
-    const runWorkers = async () => {
-      const pending = [...queue];
-      const workerCount = 6;
-      const takeNext = (): QueueItem | undefined => {
-        if (pending.length === 0) return undefined;
-        const focus = activeClipIdxRef.current;
-        if (pending.length > 33) {
-          const hit = pending.findIndex((it) => it.clipIdx === focus || it.clipIdx === focus + 1);
-          if (hit > 0) {
-            return pending.splice(hit, 1)[0];
+            // Pre-decode ONLY opening clip frames + frame 0 of clip 1 before entering (stays well under 12-bitmap cap)
+            if (clipIdx === 0) {
+              for (let i = 0; i < Math.min(5, count); i++) {
+                await decodeSingleSlot(0, i);
+              }
+            } else if (clipIdx === 1) {
+              for (let i = 0; i < Math.min(3, count); i++) {
+                await decodeSingleSlot(1, i);
+              }
+            }
+          } catch {}
+          if (!cancelled) {
+            completedPacks += 1;
+            setPreloadPct(Math.round((completedPacks / CLIPS.length) * 100));
           }
+        };
+
+        // Load Clips 0 and 1 first so opening frames decode immediately, then pairs across remaining packs
+        const p0 = packQueue.shift();
+        const p1 = packQueue.shift();
+        await Promise.all([
+          p0 ? fetchPack(p0.clipIdx, p0.seg) : Promise.resolve(),
+          p1 ? fetchPack(p1.clipIdx, p1.seg) : Promise.resolve(),
+          sealPromise,
+        ]);
+
+        const packWorkers = Array.from({ length: 2 }, async () => {
+          while (!cancelled && packQueue.length > 0) {
+            const nextItem = packQueue.shift();
+            if (!nextItem) break;
+            await fetchPack(nextItem.clipIdx, nextItem.seg);
+          }
+        });
+        await Promise.all(packWorkers);
+
+        if (!cancelled) {
+          setPreloadPct(100);
+          setTourReady(true);
+          dirtyRef.current = true;
         }
-        return pending.shift();
+        return;
+      }
+
+      // Desktop path: preload Core Wave (~140 key frames across all clips + opening driveway) FIRST, then stream rest calmly
+      type QueueItem = { clipIdx: number; clipId: string; idx: number; url: string };
+      const coreQueue: QueueItem[] = [];
+      const bgQueue: QueueItem[] = [];
+      const queuedSet = new Set<string>();
+
+      const makeItem = (clipIdx: number, clip: ClipSegment, idx: number): QueueItem | null => {
+        const clamped = Math.max(0, Math.min(clip.count - 1, idx));
+        const key = `${clip.id}:${clamped}`;
+        if (queuedSet.has(key)) return null;
+        queuedSet.add(key);
+        return {
+          clipIdx,
+          clipId: clip.id,
+          idx: clamped,
+          url: `${clip.basePath}/frame-${String(clamped + 1).padStart(3, '0')}.webp`,
+        };
       };
 
-      const workers = Array.from({ length: workerCount }, async () => {
-        while (!cancelled) {
-          const item = takeNext();
-          if (!item) break;
-          await loadItem(item);
+      // Core Wave: Wave 0 anchors + Clip 0 & Clip 1 key frames + step-8 across all clips
+      CLIPS.forEach((c, ci) => {
+        for (const anchor of [0, Math.floor(c.count / 2), c.count - 1]) {
+          const it = makeItem(ci, c, anchor);
+          if (it) coreQueue.push(it);
         }
       });
-      await Promise.all(workers);
-    };
-    runWorkers();
+      CLIPS.forEach((c, ci) => {
+        const step = ci <= 1 ? 2 : 8;
+        for (let i = 0; i < c.count; i += step) {
+          const it = makeItem(ci, c, i);
+          if (it) coreQueue.push(it);
+        }
+      });
+      // Remaining desktop fill frames stream gently after ready
+      CLIPS.forEach((c, ci) => {
+        for (let i = 0; i < c.count; i++) {
+          const it = makeItem(ci, c, i);
+          if (it) bgQueue.push(it);
+        }
+      });
 
+      const totalCore = Math.max(1, coreQueue.length);
+      let loadedCore = 0;
+
+      const loadDesktopItem = async (item: QueueItem, trackProgress: boolean) => {
+        if (cancelled || blobsRef.current[item.clipId][item.idx]) {
+          if (trackProgress && !cancelled) {
+            loadedCore += 1;
+            setPreloadPct(Math.min(100, Math.round((loadedCore / totalCore) * 100)));
+          }
+          return;
+        }
+        try {
+          const res = await fetch(item.url);
+          if (!res.ok || cancelled) return;
+          const blob = await res.blob();
+          if (cancelled) return;
+          blobsRef.current[item.clipId][item.idx] = blob;
+
+          if (Math.abs(item.clipIdx - activeClipIdxRef.current) <= 1) {
+            void decodeSingleSlot(item.clipIdx, item.idx);
+          }
+        } catch {}
+        if (trackProgress && !cancelled) {
+          loadedCore += 1;
+          setPreloadPct(Math.min(100, Math.round((loadedCore / totalCore) * 100)));
+        }
+      };
+
+      const coreWorkers = Array.from({ length: 6 }, async () => {
+        while (!cancelled && coreQueue.length > 0) {
+          const item = coreQueue.shift();
+          if (!item) break;
+          await loadDesktopItem(item, true);
+        }
+      });
+
+      await Promise.all([...coreWorkers, sealPromise]);
+      if (cancelled) return;
+
+      setPreloadPct(100);
+      setTourReady(true);
+      dirtyRef.current = true;
+
+      // Stream full desktop frame density smoothly in background prioritized around current playhead
+      const takeNextBg = (): QueueItem | undefined => {
+        if (bgQueue.length === 0) return undefined;
+        const focus = activeClipIdxRef.current;
+        const hit = bgQueue.findIndex((it) => it.clipIdx === focus || it.clipIdx === focus + 1);
+        if (hit > 0) return bgQueue.splice(hit, 1)[0];
+        return bgQueue.shift();
+      };
+
+      const bgWorkers = Array.from({ length: 4 }, async () => {
+        while (!cancelled) {
+          const item = takeNextBg();
+          if (!item) break;
+          await loadDesktopItem(item, false);
+        }
+      });
+      await Promise.all(bgWorkers);
+    };
+
+    void loadAllMedia();
+
+    // Release ALL GPU ImageBitmaps & video buffers on page unmount / route change so Safari never accumulates VRAM
+    const liveMap = liveBitmapsRef.current;
     return () => {
       cancelled = true;
+      window.clearTimeout(slowTimer);
       mq.removeEventListener('change', syncRm);
+
+      for (const entry of liveMap.values()) {
+        try {
+          entry.bmp.close();
+        } catch {}
+      }
+      liveMap.clear();
+      if (sealBmpRef.current) {
+        try {
+          sealBmpRef.current.close();
+        } catch {}
+        sealBmpRef.current = null;
+      }
+      lastRenderedBmpRef.current = null;
+      if (vid) {
+        vid.pause();
+        vid.removeAttribute('src');
+        vid.load();
+      }
     };
-  }, [decodeBlobSlot]);
+  }, [decodeSingleSlot]);
 
   const renderSceneAtProgress = useCallback(
     (p: number) => {
@@ -474,17 +758,30 @@ export function CinemaExperience() {
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) return;
 
-      const isCompact = window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches;
-      const dpr = Math.min(window.devicePixelRatio || 1, isCompact ? 1.25 : 1.5);
-      const cw = Math.max(1, Math.round(window.innerWidth * dpr));
-      const ch = Math.max(1, Math.round(window.innerHeight * dpr));
-      if (canvasDprSizeRef.current.w !== cw || canvasDprSizeRef.current.h !== ch) {
+      const compact = isMobileRef.current;
+      const dpr = Math.min(window.devicePixelRatio || 1, compact ? 1.15 : 1.5);
+      const stageEl = stageScaleRef.current;
+      const stageW = stageEl?.clientWidth || window.innerWidth;
+      const stageH = stageEl?.clientHeight || window.innerHeight;
+      const cw = Math.max(1, Math.round(stageW * dpr));
+      const ch = Math.max(1, Math.round(stageH * dpr));
+      const prev = canvasDprSizeRef.current;
+
+      // Ignore minor mobile height changes (< 160 CSS px) during touch scroll
+      const widthChanged = prev.w !== cw;
+      const majorHeightShift =
+        prev.h === 0 || (!compact && prev.h !== ch) || Math.abs(prev.h - ch) > Math.round(160 * dpr);
+
+      if (widthChanged || majorHeightShift) {
         canvasDprSizeRef.current = { w: cw, h: ch };
         canvas.width = cw;
         canvas.height = ch;
         ctx.fillStyle = '#d8e0e8';
         ctx.fillRect(0, 0, cw, ch);
       }
+
+      const drawW = canvas.width;
+      const drawH = canvas.height;
 
       let clipIdx = CLIPS.length - 1;
       for (let i = 0; i < CLIPS.length; i++) {
@@ -493,73 +790,69 @@ export function CinemaExperience() {
           break;
         }
       }
-      activeClipIdxRef.current = clipIdx;
-      syncBitmapWindow(clipIdx);
 
       const vid = openingVideoRef.current;
-      if (vid && p < 0.002) {
-        vidSyncFrameRef.current = vid.ended
-          ? 47
-          : Math.min(47, Math.max(0, Math.round((vid.currentTime || 0) * 16)));
+      if (vid && !videoReleasedRef.current && p < 0.002) {
+        vidSyncNormRef.current = vid.ended
+          ? 1
+          : clamp01((vid.currentTime || 0) / 3);
       }
 
       const curr = CLIPS[clipIdx];
       const next = CLIPS[clipIdx + 1];
-      const prev = clipIdx > 0 ? CLIPS[clipIdx - 1] : null;
+      const prevClip = clipIdx > 0 ? CLIPS[clipIdx - 1] : null;
       const bridgeHalf = 0.016;
-      const syncF = vidSyncFrameRef.current;
+      const syncNorm = vidSyncNormRef.current;
+
+      const currFloat = frameFloatForClip(curr, clipIdx, p, syncNorm, compact);
+      activeClipIdxRef.current = clipIdx;
+      activeFrameIdxRef.current = Math.round(currFloat);
+      scheduleWindowDecode(clipIdx, activeFrameIdxRef.current);
 
       if (next && p >= curr.holdEnd - bridgeHalf) {
         const t = smoothstep(curr.holdEnd - bridgeHalf, curr.holdEnd + bridgeHalf, p);
-        const drewCurr = drawSubframe(
-          ctx,
-          curr,
-          frameFloatForClip(curr, clipIdx, p, syncF),
-          cw,
-          ch,
-          1
-        );
+        const drewCurr = drawSubframe(ctx, curr, currFloat, drawW, drawH, 1);
         if (!drewCurr && lastRenderedBmpRef.current) {
-          drawCoverBitmap(ctx, lastRenderedBmpRef.current, cw, ch, sealBmpRef.current);
+          drawCoverBitmap(ctx, lastRenderedBmpRef.current, drawW, drawH, sealBmpRef.current);
         }
-        drawSubframe(ctx, next, frameFloatForClip(next, clipIdx + 1, p, syncF), cw, ch, t);
+        drawSubframe(
+          ctx,
+          next,
+          frameFloatForClip(next, clipIdx + 1, p, syncNorm, compact),
+          drawW,
+          drawH,
+          t
+        );
         return;
       }
 
-      if (prev && p <= curr.moveStart + bridgeHalf) {
-        const t = smoothstep(prev.holdEnd - bridgeHalf, prev.holdEnd + bridgeHalf, p);
+      if (prevClip && p <= curr.moveStart + bridgeHalf) {
+        const t = smoothstep(prevClip.holdEnd - bridgeHalf, prevClip.holdEnd + bridgeHalf, p);
         const drewPrev = drawSubframe(
           ctx,
-          prev,
-          frameFloatForClip(prev, clipIdx - 1, p, syncF),
-          cw,
-          ch,
+          prevClip,
+          frameFloatForClip(prevClip, clipIdx - 1, p, syncNorm, compact),
+          drawW,
+          drawH,
           1
         );
         if (!drewPrev && lastRenderedBmpRef.current) {
-          drawCoverBitmap(ctx, lastRenderedBmpRef.current, cw, ch, sealBmpRef.current);
+          drawCoverBitmap(ctx, lastRenderedBmpRef.current, drawW, drawH, sealBmpRef.current);
         }
-        drawSubframe(ctx, curr, frameFloatForClip(curr, clipIdx, p, syncF), cw, ch, t);
+        drawSubframe(ctx, curr, currFloat, drawW, drawH, t);
         return;
       }
 
-      const drew = drawSubframe(
-        ctx,
-        curr,
-        frameFloatForClip(curr, clipIdx, p, syncF),
-        cw,
-        ch,
-        1
-      );
+      const drew = drawSubframe(ctx, curr, currFloat, drawW, drawH, 1);
       if (!drew && lastRenderedBmpRef.current) {
         ctx.globalAlpha = 1;
-        drawCoverBitmap(ctx, lastRenderedBmpRef.current, cw, ch, sealBmpRef.current);
+        drawCoverBitmap(ctx, lastRenderedBmpRef.current, drawW, drawH, sealBmpRef.current);
       }
     },
-    [drawSubframe, syncBitmapWindow]
+    [drawSubframe, scheduleWindowDecode]
   );
 
-  // Pure imperative DOM styling inside rAF — zero React reconciler conflicts or blur compositor flicker
+  // Pure imperative DOM styling inside rAF — off-screen cards set display: none to drop CoreAnimation GPU shadow layers
   const applyScrollOverlays = useCallback((p: number) => {
     const vid = openingVideoRef.current;
     if (vid) {
@@ -567,13 +860,22 @@ export function CinemaExperience() {
       vid.style.opacity = vidOpacity.toFixed(3);
       vid.style.visibility = vidOpacity > 0.01 ? 'visible' : 'hidden';
       if (p > 0.025 && !vid.paused) vid.pause();
+
+      // On phones, free iPhone VideoToolbox hardware decode memory once user scrolls past Clip 1
+      if (isMobileRef.current && p > 0.09 && !videoReleasedRef.current) {
+        videoReleasedRef.current = true;
+        vid.pause();
+        vid.removeAttribute('src');
+        vid.load();
+      }
     }
 
     const scrollCueEl = scrollCueRef.current;
     if (scrollCueEl) {
       const cueAlpha = 1 - smoothstep(0.004, 0.022, p);
+      const visibleCue = cueAlpha > 0.01;
       scrollCueEl.style.opacity = cueAlpha.toFixed(3);
-      scrollCueEl.style.visibility = cueAlpha > 0.01 ? 'visible' : 'hidden';
+      scrollCueEl.style.visibility = visibleCue ? 'visible' : 'hidden';
       const cueBtn = scrollCueEl.querySelector('button');
       if (cueBtn) {
         cueBtn.tabIndex = cueAlpha > 0.45 ? 0 : -1;
@@ -600,12 +902,12 @@ export function CinemaExperience() {
       const interactive = alpha > 0.55;
 
       if (outer) {
+        outer.style.display = visible ? 'flex' : 'none';
         outer.style.opacity = alpha.toFixed(3);
-        outer.style.visibility = visible ? 'visible' : 'hidden';
         outer.style.pointerEvents = interactive ? 'auto' : 'none';
         outer.setAttribute('aria-hidden', interactive ? 'false' : 'true');
       }
-      if (card) {
+      if (card && visible) {
         card.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0)`;
       }
       if (interactive) {
@@ -642,8 +944,8 @@ export function CinemaExperience() {
     for (let i = 0; i < holdOuterRefs.current.length; i++) {
       const outer = holdOuterRefs.current[i];
       if (!outer) continue;
+      outer.style.display = 'none';
       outer.style.opacity = '0';
-      outer.style.visibility = 'hidden';
       outer.style.pointerEvents = 'none';
       outer.setAttribute('aria-hidden', 'true');
       outer.querySelectorAll<HTMLElement>('a, button').forEach((el) => {
@@ -660,38 +962,47 @@ export function CinemaExperience() {
       const mm = gsap.matchMedia();
 
       mm.add('(prefers-reduced-motion: no-preference)', () => {
-        const lenis = new Lenis({
-          lerp: 0.06,
-          smoothWheel: true,
-          wheelMultiplier: 0.9,
-          syncTouch: false, // Native OS touch momentum prevents JS touch lag on iOS/Android
-          autoRaf: false,
-        });
-        lenisRef.current = lenis;
-        if (!enteringRef.current) {
-          lenis.stop();
-        }
+        const useDesktopLenis = !detectCompactProfile();
+        let lenis: Lenis | null = null;
 
-        lenis.on('scroll', () => {
-          ScrollTrigger.update();
-        });
+        if (useDesktopLenis) {
+          lenis = new Lenis({
+            lerp: 0.06,
+            smoothWheel: true,
+            wheelMultiplier: 0.9,
+            syncTouch: false,
+            autoRaf: false,
+          });
+          lenisRef.current = lenis;
+          if (!enteringRef.current) {
+            lenis.stop();
+          }
+          lenis.on('scroll', () => {
+            ScrollTrigger.update();
+          });
+        }
 
         const st = ScrollTrigger.create({
           trigger: track,
           start: 'top top',
           end: 'bottom bottom',
-          scrub: 0.08,
+          scrub: useDesktopLenis ? 0.08 : true,
           onUpdate: (self) => {
             targetProgressRef.current = self.progress;
           },
         });
 
         const onTick = (time: number) => {
-          lenis.raf(time * 1000);
-          const diff = targetProgressRef.current - renderProgressRef.current;
-          if (Math.abs(diff) > 0.00004) {
-            renderProgressRef.current += diff * 0.34;
+          if (lenis) {
+            lenis.raf(time * 1000);
+            const diff = targetProgressRef.current - renderProgressRef.current;
+            if (Math.abs(diff) > 0.00004) {
+              renderProgressRef.current += diff * 0.34;
+            } else {
+              renderProgressRef.current = targetProgressRef.current;
+            }
           } else {
+            // Native 1:1 hardware touch inertia on phones/tablets — 0 JS damping lag
             renderProgressRef.current = targetProgressRef.current;
           }
 
@@ -706,11 +1017,16 @@ export function CinemaExperience() {
           }
         };
 
+        let lastOrientW = window.innerWidth;
         const onResize = () => {
-          dirtyRef.current = true;
-          renderSceneAtProgress(renderProgressRef.current);
+          // Only trigger resize canvas rebuild on true width/orientation flip, never Safari bar collapse
+          if (Math.abs(window.innerWidth - lastOrientW) > 20 || !isMobileRef.current) {
+            lastOrientW = window.innerWidth;
+            dirtyRef.current = true;
+            renderSceneAtProgress(renderProgressRef.current);
+          }
         };
-        window.addEventListener('resize', onResize);
+        window.addEventListener('resize', onResize, { passive: true });
 
         gsap.ticker.add(onTick);
         gsap.ticker.lagSmoothing(0);
@@ -721,8 +1037,10 @@ export function CinemaExperience() {
           window.removeEventListener('resize', onResize);
           gsap.ticker.remove(onTick);
           st.kill();
-          lenis.destroy();
-          lenisRef.current = null;
+          if (lenis) {
+            lenis.destroy();
+            lenisRef.current = null;
+          }
         };
       });
 
@@ -731,6 +1049,7 @@ export function CinemaExperience() {
     { scope: containerRef, dependencies: [applyScrollOverlays, renderSceneAtProgress] }
   );
 
+  // Pause desktop Lenis while Prelude or Menu is open without mutating root html overflow (avoids iOS scroll reset)
   useEffect(() => {
     const lenis = lenisRef.current;
     if (!lenis) return;
@@ -744,6 +1063,13 @@ export function CinemaExperience() {
 
     const vid = openingVideoRef.current;
     if (vid) {
+      if (videoReleasedRef.current || !vid.getAttribute('src')) {
+        videoReleasedRef.current = false;
+        vid.src = isMobileRef.current
+          ? '/media/videos/aerial-opening-mobile.mp4'
+          : '/media/videos/aerial-opening.mp4';
+        vid.load();
+      }
       vid.currentTime = 0;
       vid.play().catch(() => {});
     }
@@ -754,7 +1080,6 @@ export function CinemaExperience() {
       return;
     }
 
-    // Apply architectural parting edge shadow strictly on motion start (0 seam while closed)
     if (doorLeftRef.current) {
       doorLeftRef.current.style.boxShadow = '16px 0 48px rgba(0,0,0,0.18)';
     }
@@ -764,6 +1089,9 @@ export function CinemaExperience() {
 
     const tl = gsap.timeline({
       onComplete: () => {
+        if (stageScaleRef.current) {
+          gsap.set(stageScaleRef.current, { clearProps: 'transform' });
+        }
         setHasEntered(true);
         lenisRef.current?.start();
       },
@@ -780,15 +1108,15 @@ export function CinemaExperience() {
         [doorLeftRef.current, doorRightRef.current],
         {
           xPercent: (idx: number) => (idx === 0 ? -100 : 100),
-          duration: 1.0,
+          duration: 0.95,
           ease: 'power4.inOut',
         },
         '-=0.22'
       )
       .fromTo(
         stageScaleRef.current,
-        { scale: 1.05 },
-        { scale: 1, duration: 1.1, ease: 'power3.out' },
+        { scale: 1.04 },
+        { scale: 1, duration: 1.0, ease: 'power3.out' },
         '<'
       );
   }, [hasEntered, reducedMotion]);
@@ -809,19 +1137,26 @@ export function CinemaExperience() {
         enteringRef.current = true;
         setHasEntered(true);
       }
+      if (targetPct === 0 && videoReleasedRef.current && openingVideoRef.current) {
+        videoReleasedRef.current = false;
+        openingVideoRef.current.src = isMobileRef.current
+          ? '/media/videos/aerial-opening-mobile.mp4'
+          : '/media/videos/aerial-opening.mp4';
+        openingVideoRef.current.load();
+      }
       const track = trackRef.current;
       if (!track) return;
-      const maxScroll = track.offsetHeight - window.innerHeight;
+      const maxScroll = Math.max(0, track.offsetHeight - window.innerHeight);
       const targetY = Math.round(maxScroll * clamp01(targetPct));
       const lenis = lenisRef.current;
       if (lenis && !reducedMotion) {
         lenis.start();
         lenis.scrollTo(targetY, {
-          duration: 1.8,
+          duration: 1.7,
           easing: (t) => 1 - Math.pow(1 - t, 4),
         });
       } else {
-        window.scrollTo({ top: targetY, behavior: 'auto' });
+        window.scrollTo({ top: targetY, behavior: reducedMotion ? 'auto' : 'smooth' });
       }
     },
     [hasEntered, reducedMotion]
@@ -852,12 +1187,12 @@ export function CinemaExperience() {
       </div>
 
       {!reducedMotion ? (
-        /* Responsive runway: natural thumb distance on mobile, deep luxury runway on desktop */
-        <div ref={trackRef} className="relative h-[1400vh] w-full touch-pan-y sm:h-[1850vh] lg:h-[2400vh]">
-          {/* PERMANENT FIXED VIEWPORT STAGE */}
+        /* Ergonomic mobile thumb runway (920vh) & expansive desktop luxury runway (2200vh) */
+        <div ref={trackRef} className="relative h-[920vh] w-full touch-pan-y sm:h-[1600vh] lg:h-[2200vh]">
+          {/* PERMANENT FIXED VIEWPORT STAGE (100lvh avoids Safari address-bar reflow jitter) */}
           <div
             ref={stageScaleRef}
-            className="fixed inset-0 z-0 h-[100dvh] w-full overflow-hidden bg-[#d8e0e8]"
+            className="fixed inset-0 z-0 h-[100lvh] w-full overflow-hidden bg-[#d8e0e8]"
           >
             <canvas
               ref={canvasRef}
@@ -868,15 +1203,15 @@ export function CinemaExperience() {
             {/* One-Way Opening Dawn Aerial Video */}
             <video
               ref={openingVideoRef}
-              src="/media/videos/aerial-opening.mp4"
               poster="/media/videos/aerial-opening-poster.webp"
               muted
               playsInline
+              disablePictureInPicture
               preload="auto"
               className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
 
-            {/* Start-of-Tour "Scroll" Prompt Pill (appears cleanly once doors open, fades out as visitor scrolls) */}
+            {/* Start-of-Tour "Scroll" Prompt Pill */}
             <div
               ref={scrollCueRef}
               className="pointer-events-none fixed inset-x-0 bottom-[max(1.75rem,env(safe-area-inset-bottom))] z-30 flex justify-center"
@@ -891,14 +1226,14 @@ export function CinemaExperience() {
               </button>
             </div>
 
-            {/* CHECKPOINT 1 — 100% Solid Apple White Block (0 backdrop-blur shimmer) */}
+            {/* CHECKPOINT 1 — 100% Solid Apple White Block */}
             <section
               ref={(el) => { holdOuterRefs.current[0] = el; }}
               className="fixed inset-0 z-20 flex items-center justify-center px-4 sm:px-10"
             >
               <div
                 ref={(el) => { holdCardRefs.current[0] = el; }}
-                className="max-h-[84dvh] w-full max-w-[38rem] overflow-y-auto rounded-[24px] bg-white p-6 text-center shadow-[0_28px_72px_-14px_rgba(0,0,0,0.28),0_4px_18px_-4px_rgba(0,0,0,0.08)] sm:p-11"
+                className="max-h-[82dvh] w-full max-w-[38rem] overflow-y-auto rounded-[24px] bg-white p-6 text-center shadow-[0_24px_56px_-12px_rgba(0,0,0,0.26)] sm:p-11"
               >
                 <h1 className="font-display-serif text-3xl font-semibold tracking-[-0.025em] text-[#1d1d1f] sm:text-6xl">
                   Keerthi Hospitals
@@ -932,7 +1267,7 @@ export function CinemaExperience() {
             >
               <div
                 ref={(el) => { holdCardRefs.current[1] = el; }}
-                className="max-h-[84dvh] w-full max-w-[40rem] overflow-y-auto rounded-[24px] bg-[#faf9f6] p-6 text-center shadow-[0_28px_72px_-14px_rgba(0,0,0,0.28),0_4px_18px_-4px_rgba(0,0,0,0.08)] sm:p-11"
+                className="max-h-[82dvh] w-full max-w-[40rem] overflow-y-auto rounded-[24px] bg-[#faf9f6] p-6 text-center shadow-[0_24px_56px_-12px_rgba(0,0,0,0.26)] sm:p-11"
               >
                 <h2 className="font-display-serif text-3xl font-semibold leading-[1.08] tracking-[-0.025em] text-[#1d1d1f] sm:text-[3.25rem]">
                   Fasalwadi, Sangareddy{' '}
@@ -969,7 +1304,7 @@ export function CinemaExperience() {
             >
               <div
                 ref={(el) => { holdCardRefs.current[2] = el; }}
-                className="max-h-[84dvh] w-full max-w-[40rem] overflow-y-auto rounded-[24px] bg-[#161e27] p-6 text-center shadow-[0_32px_80px_-12px_rgba(0,0,0,0.52)] sm:p-11"
+                className="max-h-[82dvh] w-full max-w-[40rem] overflow-y-auto rounded-[24px] bg-[#161e27] p-6 text-center shadow-[0_28px_64px_-12px_rgba(0,0,0,0.48)] sm:p-11"
               >
                 <h2 className="font-display-serif text-3xl font-semibold leading-[1.08] tracking-[-0.025em] text-[#f5f5f7] sm:text-[3.35rem]">
                   Treating every patient{' '}
@@ -1001,7 +1336,7 @@ export function CinemaExperience() {
             >
               <div
                 ref={(el) => { holdCardRefs.current[3] = el; }}
-                className="max-h-[84dvh] w-full max-w-[46rem] overflow-y-auto rounded-[24px] bg-white p-6 text-center shadow-[0_28px_72px_-14px_rgba(0,0,0,0.28),0_4px_18px_-4px_rgba(0,0,0,0.08)] sm:p-11"
+                className="max-h-[82dvh] w-full max-w-[46rem] overflow-y-auto rounded-[24px] bg-white p-6 text-center shadow-[0_24px_56px_-12px_rgba(0,0,0,0.26)] sm:p-11"
               >
                 <h2 className="font-display-serif text-3xl font-semibold leading-[1.08] tracking-[-0.025em] text-[#1d1d1f] sm:text-[3.35rem]">
                   Six specialties{' '}
@@ -1041,7 +1376,7 @@ export function CinemaExperience() {
             >
               <div
                 ref={(el) => { holdCardRefs.current[4] = el; }}
-                className="max-h-[84dvh] w-full max-w-[38rem] overflow-y-auto rounded-[24px] bg-[#18202a] p-6 text-center shadow-[0_32px_80px_-12px_rgba(0,0,0,0.52)] sm:p-11"
+                className="max-h-[82dvh] w-full max-w-[38rem] overflow-y-auto rounded-[24px] bg-[#18202a] p-6 text-center shadow-[0_28px_64px_-12px_rgba(0,0,0,0.48)] sm:p-11"
               >
                 <h2 className="font-display-serif text-3xl font-semibold leading-[1.08] tracking-[-0.025em] text-[#f5f5f7] sm:text-[3.25rem]">
                   24×7 Emergency{' '}
@@ -1077,7 +1412,7 @@ export function CinemaExperience() {
             >
               <div
                 ref={(el) => { holdCardRefs.current[5] = el; }}
-                className="max-h-[84dvh] w-full max-w-[38rem] overflow-y-auto rounded-[24px] bg-[#221e1b] p-6 text-center shadow-[0_32px_80px_-12px_rgba(0,0,0,0.54)] sm:p-11"
+                className="max-h-[82dvh] w-full max-w-[38rem] overflow-y-auto rounded-[24px] bg-[#221e1b] p-6 text-center shadow-[0_28px_64px_-12px_rgba(0,0,0,0.5)] sm:p-11"
               >
                 <h2 className="font-display-serif text-3xl font-semibold leading-[1.08] tracking-[-0.025em] text-[#faf8f5] sm:text-[3.35rem]">
                   Spotless{' '}
@@ -1109,7 +1444,7 @@ export function CinemaExperience() {
               <div
                 ref={(el) => { holdCardRefs.current[6] = el; }}
                 data-lenis-prevent
-                className="relative max-h-[86dvh] w-full max-w-[54rem] overflow-y-auto rounded-[28px] bg-white p-7 text-center shadow-[0_32px_84px_-15px_rgba(0,0,0,0.24),0_4px_18px_-4px_rgba(0,0,0,0.06)] sm:p-11"
+                className="relative max-h-[84dvh] w-full max-w-[54rem] overflow-y-auto rounded-[28px] bg-white p-7 text-center shadow-[0_28px_68px_-14px_rgba(0,0,0,0.22)] sm:p-11"
               >
                 <div className="flex flex-col items-center">
                   <div className="inline-flex items-center gap-2 rounded-full bg-[#f5f5f7] px-4 py-1.5">
@@ -1225,16 +1560,15 @@ export function CinemaExperience() {
         </div>
       )}
 
-      {/* Full-Viewport Monumental Architectural Gallery Prelude — zero card container box, zero crack seam while resting */}
+      {/* Full-Viewport Monumental Architectural Gallery Prelude — preloads tour first for zero-lag scroll */}
       {!hasEntered && (
         <div
           aria-label="Welcome to Keerthi Hospitals"
-          className="fixed inset-0 z-[80] overflow-hidden"
+          className="fixed inset-0 z-[80] touch-none overscroll-none overflow-hidden"
         >
           <div ref={doorLeftRef} className="absolute inset-y-0 left-0 w-1/2 bg-white" />
           <div ref={doorRightRef} className="absolute inset-y-0 right-0 w-1/2 bg-white" />
 
-          {/* Delicate full-viewport architectural hairline framing */}
           <div
             ref={preludeBorderRef}
             aria-hidden="true"
@@ -1249,11 +1583,7 @@ export function CinemaExperience() {
               Official Digital Experience
             </p>
 
-            <button
-              type="button"
-              onClick={enterWorld}
-              className="group flex cursor-pointer flex-col items-center rounded-3xl px-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1b4d7e]"
-            >
+            <div className="flex flex-col items-center px-4 py-4">
               <img
                 src={HOSPITAL_INFO.logoSrc}
                 alt="Keerthi Hospitals emblem"
@@ -1274,14 +1604,48 @@ export function CinemaExperience() {
                 {HOSPITAL_INFO.motto}
               </p>
 
-              <span className="solid-pill-btn mt-9 inline-flex items-center gap-3 rounded-full bg-[#1d1d1f] px-9 py-4 text-sm font-semibold tracking-[-0.01em] text-white shadow-[0_14px_34px_-8px_rgba(0,0,0,0.3)] group-hover:bg-[#1b4d7e]">
-                <span>Enter Hospital</span>
-                <ArrowRight
-                  className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
+              <div className="mt-9 flex min-h-[4.25rem] flex-col items-center justify-center">
+                {tourReady ? (
+                  <button
+                    type="button"
+                    onClick={enterWorld}
+                    className="solid-pill-btn group inline-flex cursor-pointer items-center gap-3 rounded-full bg-[#1d1d1f] px-9 py-4 text-sm font-semibold tracking-[-0.01em] text-white shadow-[0_14px_34px_-8px_rgba(0,0,0,0.3)] hover:bg-[#1b4d7e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1b4d7e]"
+                  >
+                    <span>Enter Hospital</span>
+                    <ArrowRight
+                      className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ) : (
+                  <div className="flex flex-col items-center gap-3">
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="inline-flex items-center gap-3 rounded-full bg-[#f5f5f7] px-7 py-3.5 text-xs font-semibold tracking-[0.02em] text-[#1d1d1f] shadow-[0_6px_18px_-6px_rgba(0,0,0,0.12)]"
+                    >
+                      <span>Preparing Hospital Tour</span>
+                      <span className="font-mono-spec text-[#1b4d7e]">{preloadPct}%</span>
+                    </div>
+                    <div className="h-[2px] w-48 overflow-hidden rounded-full bg-[#e5e5ea]">
+                      <div
+                        className="h-full bg-[#1b4d7e] transition-[width] duration-150"
+                        style={{ width: `${preloadPct}%` }}
+                      />
+                    </div>
+                    {slowFallback && (
+                      <button
+                        type="button"
+                        onClick={enterWorld}
+                        className="text-xs font-medium text-[#6e6e73] underline underline-offset-4 hover:text-[#1d1d1f]"
+                      >
+                        Enter Hospital now
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-[#6e6e73]">
               <span>24×7 Emergency &amp; Consultation Desk</span>
